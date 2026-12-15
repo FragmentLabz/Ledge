@@ -5,14 +5,12 @@ struct IslandView: View {
     let notch: CGSize
     let model: IslandModel
 
+    private var settings: AppSettings { model.settings }
     private var expanded: Bool { model.expanded }
     private var music: MusicController { model.music }
 
     /// Open island: the music player if a track is loaded, unless you tapped over to home.
-    private var showsMusicPage: Bool { music.hasTrack && !model.showHome }
-
-    // The "feel" of the island. Lower damping = more bounce.
-    private let spring = Animation.spring(response: 0.42, dampingFraction: 0.72)
+    private var showsMusicPage: Bool { model.showsMusic && !model.showHome }
 
     /// How wide each "wing" either side of the notch is for each activity.
     private func wingWidth(_ kind: ActivityKind) -> CGFloat {
@@ -25,10 +23,19 @@ struct IslandView: View {
         }
     }
 
+    /// Size of the open island before "Larger text" scaling.
+    private var baseExpandedSize: CGSize {
+        if showsMusicPage { return CGSize(width: 460, height: 180) }
+        var height: CGFloat = 128
+        if settings.showTimer { height += 38 }
+        if settings.showCalendar && model.calendar.nextTitle != nil { height += 26 }
+        return CGSize(width: 460, height: height)
+    }
+
     private var size: CGSize {
         if expanded {
-            if showsMusicPage { return CGSize(width: 460, height: 180) }
-            return CGSize(width: 460, height: model.calendar.nextTitle == nil ? 166 : 192)
+            let s = settings.textScale
+            return CGSize(width: baseExpandedSize.width * s, height: baseExpandedSize.height * s)
         }
         let wing = wingWidth(model.activityKind)
         if wing > 0 {
@@ -44,6 +51,11 @@ struct IslandView: View {
         return model.activityKind == .idle ? 0 : 8
     }
 
+    private var contentTransition: AnyTransition {
+        if settings.effectiveReduceMotion { return .opacity }
+        return .opacity.combined(with: .scale(scale: 0.85, anchor: .top))
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             if expanded {
@@ -54,7 +66,10 @@ struct IslandView: View {
                         ExpandedHome(model: model, notchHeight: notch.height)
                     }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .top)))
+                // Lay out at normal size, then scale up for "Larger text".
+                .frame(width: baseExpandedSize.width, height: baseExpandedSize.height, alignment: .top)
+                .scaleEffect(settings.textScale, anchor: .top)
+                .transition(contentTransition)
             } else {
                 collapsedContent
                     .transition(.opacity)
@@ -73,21 +88,31 @@ struct IslandView: View {
         }
         .contentShape(Rectangle())
         // Animate size changes that aren't caused by hovering (a song starting, volume keys...).
-        .animation(spring, value: model.activityKind)
-        .animation(spring, value: showsMusicPage)
+        .animation(settings.animation, value: model.activityKind)
+        .animation(settings.animation, value: showsMusicPage)
+        .animation(settings.animation, value: settings.textScale)
         .onHover { hovering in
-            model.hoverChanged(hovering, animation: spring)
+            model.hoverChanged(hovering)
+        }
+        // Click the closed island to open it (always works, and is the only way in "click" mode).
+        .onTapGesture {
+            if !model.expanded { model.toggle() }
         }
         .contextMenu {
+            Button("Settings…") { model.onOpenSettings?() }
             if model.canLaunchAtLogin {
                 Toggle("Open at Login", isOn: Binding(
                     get: { model.launchAtLogin },
                     set: { model.setLaunchAtLogin($0) }
                 ))
-                Divider()
             }
+            Divider()
             Button("Quit Island") { NSApp.terminate(nil) }
         }
+        // VoiceOver: treat the island as one container called "Island" that can be opened.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Island")
+        .accessibilityAction(named: Text(expanded ? "Close" : "Open")) { model.toggle() }
         // Pin the island to the top-centre of the transparent panel.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -107,8 +132,15 @@ struct IslandView: View {
             Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
                 ArtworkView(image: music.artwork, size: max(notch.height - 14, 14), corner: 5)
             } right: {
-                Equaliser(playing: music.isPlaying, visualiser: model.visualiser, colour: music.accentColour)
+                Equaliser(
+                    playing: music.isPlaying,
+                    visualiser: model.visualiser,
+                    colour: model.barColour,
+                    live: settings.showVisualiser,
+                    still: settings.effectiveReduceMotion
+                )
             }
+            .accessibilityLabel("Now playing: \(music.title) by \(music.artist)")
 
         case .timer:
             Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
@@ -123,6 +155,7 @@ struct IslandView: View {
                         .foregroundStyle(.orange)
                 }
             }
+            .accessibilityLabel(model.timer.isPaused ? "Timer paused" : "Timer running")
 
         case .timerDone:
             Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
@@ -134,6 +167,7 @@ struct IslandView: View {
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(.orange)
             }
+            .accessibilityLabel("Timer finished")
 
         case .volume, .brightness:
             Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
@@ -144,6 +178,7 @@ struct IslandView: View {
             } right: {
                 LevelBar(level: model.hudMuted ? 0 : model.hudLevel, colour: .white)
             }
+            .accessibilityLabel(hudDescription(kind))
 
         case .charging:
             Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
@@ -156,6 +191,7 @@ struct IslandView: View {
                     .monospacedDigit()
                     .foregroundStyle(.green)
             }
+            .accessibilityLabel("Charging, \(model.chargingLevel) percent")
         }
     }
 
@@ -166,6 +202,27 @@ struct IslandView: View {
         if model.hudLevel < 0.67 { return "speaker.wave.2.fill" }
         return "speaker.wave.3.fill"
     }
+
+    private func hudDescription(_ kind: ActivityKind) -> String {
+        let percent = Int((model.hudLevel * 100).rounded())
+        if kind == .brightness { return "Brightness \(percent) percent" }
+        if model.hudMuted { return "Volume muted" }
+        return "Volume \(percent) percent"
+    }
+}
+
+extension MusicController {
+    /// The album art's colour as a SwiftUI colour, or white if there's no art yet.
+    var accentColour: Color {
+        accent.map { Color(nsColor: $0) } ?? .white
+    }
+}
+
+extension IslandModel {
+    /// Colour for the equaliser and progress bar, following Settings → Equaliser colour.
+    var barColour: Color {
+        settings.barColour == .white ? .white : music.accentColour
+    }
 }
 
 // MARK: - The island's outline
@@ -173,11 +230,6 @@ struct IslandView: View {
 /// Like a rounded rectangle, but with concave "ears" at the top corners so the
 /// island flows out of the screen edge, the way the iPhone's Dynamic Island does
 /// out of the display. `rect` includes the ears.
-///
-///   ___                       ___
-///      \_____________________/      <- ears curve into the top edge
-///      |                     |
-///       \___________________/       <- rounded bottom corners
 struct IslandShape: Shape {
     var bottomRadius: CGFloat
     var earRadius: CGFloat
@@ -216,13 +268,6 @@ struct IslandShape: Shape {
     }
 }
 
-extension MusicController {
-    /// The album art's colour as a SwiftUI colour, or white if there's no art yet.
-    var accentColour: Color {
-        accent.map { Color(nsColor: $0) } ?? .white
-    }
-}
-
 // MARK: - Building blocks
 
 /// Something on the left of the notch and something on the right, with the camera in between.
@@ -254,6 +299,8 @@ struct Wings<Left: View, Right: View>: View {
             right.frame(width: wingWidth)
         }
         .frame(height: height)
+        // VoiceOver reads the two sides as one thing.
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -275,51 +322,59 @@ struct LevelBar: View {
     }
 }
 
-/// Four little bars in the album art's colour.
-/// With real audio coming in, each bar is one slice of the sound (bass on the left,
-/// treble on the right). If there's no audio access, they fake it with sine waves.
+/// Four little bars beside the notch.
+/// - live: each bar is one slice of the real sound (bass on the left, treble on the right).
+/// - not live (visualiser off, or no audio permission): they fake it with sine waves.
+/// - still (Reduce Motion): they don't move at all.
 struct Equaliser: View {
     let playing: Bool
     let visualiser: AudioVisualiser
     let colour: Color
+    let live: Bool
+    let still: Bool
 
     private let maxHeight: CGFloat = 14
     private let minHeight: CGFloat = 3
+    private let stillLevels: [CGFloat] = [0.45, 0.9, 0.6, 0.75]
 
     var body: some View {
-        if visualiser.hasSignal {
-            HStack(spacing: 2) {
-                ForEach(0..<4, id: \.self) { i in
-                    bar(level: CGFloat(visualiser.levels[i]))
-                }
-            }
-            .frame(height: maxHeight)
-            // No .animation here on purpose: animating between updates made SwiftUI
-            // redraw at the screen's full 120 Hz. ~23 plain updates a second looks the same.
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !playing)) { context in
-                let t = context.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 2) {
-                    ForEach(0..<4, id: \.self) { i in
+        Group {
+            if still {
+                bars { i in playing ? stillLevels[i] : 0 }
+            } else if live && visualiser.hasSignal {
+                // No .animation here on purpose: animating between updates made SwiftUI
+                // redraw at the screen's full 120 Hz. ~23 plain updates a second looks the same.
+                bars { i in CGFloat(visualiser.levels[i]) }
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !playing)) { context in
+                    let t = context.date.timeIntervalSinceReferenceDate
+                    bars { i in
                         let phase = t * (4.0 + Double(i) * 1.7) + Double(i) * 2.0
-                        bar(level: playing ? CGFloat((sin(phase) + 1.0) / 2.0) : 0)
+                        return playing ? CGFloat((sin(phase) + 1.0) / 2.0) : 0
                     }
                 }
-                .frame(height: maxHeight)
             }
         }
+        .accessibilityHidden(true)
     }
 
-    private func bar(level: CGFloat) -> some View {
-        Capsule()
-            .fill(colour)
-            .frame(width: 3, height: minHeight + level * (maxHeight - minHeight))
+    private func bars(_ level: @escaping (Int) -> CGFloat) -> some View {
+        HStack(spacing: 2) {
+            ForEach(0..<4, id: \.self) { i in
+                Capsule()
+                    .fill(colour)
+                    .frame(width: 3, height: minHeight + level(i) * (maxHeight - minHeight))
+            }
+        }
+        .frame(height: maxHeight)
     }
 }
 
 struct ControlButton: View {
     let symbol: String
     let size: CGFloat
+    /// What VoiceOver says, e.g. "Next track".
+    let label: String
     let action: () -> Void
 
     var body: some View {
@@ -330,12 +385,16 @@ struct ControlButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(label) // tooltip
     }
 }
 
 /// A small rounded button like "5m".
 struct PillButton: View {
     let title: String
+    /// What VoiceOver says, if it should differ from the title.
+    var accessibilityText: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -344,10 +403,11 @@ struct PillButton: View {
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(Capsule().fill(Color.white.opacity(0.14)))
+                .background(Capsule().fill(Color.white.opacity(AppSettings.shared.pillOpacity)))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityText ?? title)
     }
 }
 
@@ -373,6 +433,7 @@ struct ArtworkView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .accessibilityHidden(true) // the song title says it all
     }
 }
 
@@ -399,20 +460,25 @@ struct ExpandedMusic: View {
                         .lineLimit(1)
                     Text(music.artist)
                         .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
                         .lineLimit(1)
                 }
+                .accessibilityElement(children: .combine)
 
                 Spacer(minLength: 8)
 
                 HStack(spacing: 16) {
-                    ControlButton(symbol: "backward.fill", size: 16) { music.previous() }
-                    ControlButton(symbol: music.isPlaying ? "pause.fill" : "play.fill", size: 22) { music.playPause() }
-                    ControlButton(symbol: "forward.fill", size: 16) { music.next() }
+                    ControlButton(symbol: "backward.fill", size: 16, label: "Previous track") { music.previous() }
+                    ControlButton(
+                        symbol: music.isPlaying ? "pause.fill" : "play.fill",
+                        size: 22,
+                        label: music.isPlaying ? "Pause" : "Play"
+                    ) { music.playPause() }
+                    ControlButton(symbol: "forward.fill", size: 16, label: "Next track") { music.next() }
                 }
             }
 
-            ProgressRow(music: music)
+            ProgressRow(music: music, colour: model.barColour)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 24)
@@ -426,8 +492,8 @@ struct HeaderRow: View {
 
     var body: some View {
         HStack {
-            TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                if model.timer.isActive {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                if model.settings.showTimer && model.timer.isActive {
                     HStack(spacing: 4) {
                         Image(systemName: "timer")
                         Text(formatCountdown(model.timer.remaining(at: context.date)))
@@ -444,7 +510,7 @@ struct HeaderRow: View {
             Spacer()
 
             Button {
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { model.showHome = true }
+                withAnimation(model.settings.animation) { model.showHome = true }
             } label: {
                 Image(systemName: "square.grid.2x2.fill")
                     .font(.system(size: 12))
@@ -452,6 +518,8 @@ struct HeaderRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Show clock, calendar and timer")
+            .help("Clock, calendar and timer")
 
             if model.battery.hasBattery {
                 HStack(spacing: 4) {
@@ -462,15 +530,18 @@ struct HeaderRow: View {
                         .font(.system(size: 14))
                         .foregroundStyle(model.battery.isCharging ? Color.green : Color.white)
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Battery \(model.battery.level) percent\(model.battery.isCharging ? ", charging" : "")")
             }
         }
-        .foregroundStyle(.white.opacity(0.8))
+        .foregroundStyle(.white.opacity(model.settings.effectiveHighContrast ? 1 : 0.8))
         .padding(.horizontal, 6)
     }
 }
 
 struct ProgressRow: View {
     let music: MusicController
+    let colour: Color
 
     var body: some View {
         // Redraw twice a second so the bar creeps along smoothly.
@@ -484,7 +555,7 @@ struct ProgressRow: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.2))
-                        Capsule().fill(music.accentColour)
+                        Capsule().fill(colour)
                             .frame(width: geo.size.width * CGFloat(fraction))
                     }
                 }
@@ -493,7 +564,10 @@ struct ProgressRow: View {
                     .frame(width: 36, alignment: .trailing)
             }
             .font(.system(size: 11, weight: .medium).monospacedDigit())
-            .foregroundStyle(.white.opacity(0.6))
+            .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Song position")
+            .accessibilityValue("\(formatCountdown(current)) of \(formatCountdown(music.duration))")
         }
     }
 }
@@ -508,17 +582,19 @@ struct ExpandedHome: View {
         VStack(alignment: .leading, spacing: 10) {
             // Beside the camera: a way back to the music player, if there is one.
             HStack {
-                if model.music.hasTrack {
+                if model.showsMusic {
                     Button {
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.8)) { model.showHome = false }
+                        withAnimation(model.settings.animation) { model.showHome = false }
                     } label: {
                         Image(systemName: "music.note")
                             .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(model.music.accentColour)
+                            .foregroundStyle(model.barColour)
                             .frame(width: 24, height: 24)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Show music player")
+                    .help("Music player")
                 }
                 Spacer()
             }
@@ -533,8 +609,9 @@ struct ExpandedHome: View {
                             .monospacedDigit()
                         Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
                     }
+                    .accessibilityElement(children: .combine)
                 }
 
                 Spacer()
@@ -544,9 +621,13 @@ struct ExpandedHome: View {
                 }
             }
 
-            EventLine(calendar: model.calendar)
+            if model.settings.showCalendar {
+                EventLine(calendar: model.calendar)
+            }
 
-            TimerRow(timer: model.timer)
+            if model.settings.showTimer {
+                TimerRow(timer: model.timer)
+            }
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 28)
@@ -569,10 +650,12 @@ struct EventLine: View {
                     Text("·")
                         .foregroundStyle(.white.opacity(0.4))
                     Text(Self.when(start: start, now: context.date))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
                     Spacer(minLength: 0)
                 }
                 .font(.system(size: 12, weight: .medium))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Next event: \(title), \(Self.when(start: start, now: context.date))")
             }
         }
     }
@@ -597,29 +680,39 @@ struct TimerRow: View {
             HStack(spacing: 10) {
                 Image(systemName: "timer")
                     .foregroundStyle(.orange)
+                    .accessibilityHidden(true)
                 TimelineView(.periodic(from: .now, by: 0.5)) { context in
                     Text(formatCountdown(timer.remaining(at: context.date)))
                         .font(.system(size: 18, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.orange)
+                        .accessibilityLabel("Timer: \(formatCountdown(timer.remaining(at: context.date))) left")
                 }
                 Spacer()
-                PillButton(title: "+1 min") { timer.addMinute() }
-                ControlButton(symbol: timer.isRunning ? "pause.fill" : "play.fill", size: 14) {
+                PillButton(title: "+1 min", accessibilityText: "Add one minute") { timer.addMinute() }
+                ControlButton(
+                    symbol: timer.isRunning ? "pause.fill" : "play.fill",
+                    size: 14,
+                    label: timer.isRunning ? "Pause timer" : "Resume timer"
+                ) {
                     if timer.isRunning {
                         timer.pause()
                     } else {
                         timer.resume()
                     }
                 }
-                ControlButton(symbol: "xmark", size: 13) { timer.cancel() }
+                ControlButton(symbol: "xmark", size: 13, label: "Cancel timer") { timer.cancel() }
             }
         } else {
             HStack(spacing: 8) {
                 Image(systemName: "timer")
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
+                    .accessibilityHidden(true)
                 ForEach(presets, id: \.self) { minutes in
-                    PillButton(title: "\(minutes)m") { timer.start(minutes: Double(minutes)) }
+                    PillButton(
+                        title: "\(minutes)m",
+                        accessibilityText: "Start \(minutes) minute timer"
+                    ) { timer.start(minutes: Double(minutes)) }
                 }
                 Spacer()
             }
@@ -640,6 +733,8 @@ struct BatteryView: View {
                 .font(.system(size: 24))
                 .foregroundStyle(colour)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery \(level) percent\(charging ? ", charging" : "")")
     }
 
     private var colour: Color {

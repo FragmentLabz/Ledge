@@ -201,7 +201,7 @@ final class MusicController {
     }
 
     private func apply(_ s: Snapshot) {
-        if s.isPlaying != isPlaying { onPlayingChanged?(s.isPlaying) }
+        let playingChanged = s.isPlaying != isPlaying
         player = s.player
         title = s.title
         artist = s.artist
@@ -210,10 +210,12 @@ final class MusicController {
         position = s.position
         positionDate = Date()
         loadArtworkIfNeeded(for: s)
+        // Tell listeners AFTER updating, so they see the new state.
+        if playingChanged { onPlayingChanged?(isPlaying) }
     }
 
     private func clear() {
-        if isPlaying { onPlayingChanged?(false) }
+        let wasPlaying = isPlaying
         player = nil
         title = ""
         artist = ""
@@ -222,6 +224,7 @@ final class MusicController {
         position = 0
         setArtwork(nil)
         artworkKey = ""
+        if wasPlaying { onPlayingChanged?(false) }
     }
 
     private func setArtwork(_ image: NSImage?) {

@@ -23,6 +23,8 @@
 - **Charging glow** when you plug in.
 - **Next calendar event**, e.g. "● Standup · in 25 min".
 - **Clock, date and battery** at a glance.
+- **Settings** (right-click → Settings…): turn each feature on or off, choose hover or click to open, hover delay, bounciness, haptics and equaliser colour.
+- **Accessible:** VoiceOver labels on everything, click-to-open and a global **⌃⌥I** shortcut (no aiming for the notch), larger text, higher contrast and reduce motion. It also follows the Mac's own Reduce Motion and Increase Contrast settings.
 - Works on Macs without a notch too (it shows as a floating island).
 
 ## Install
@@ -35,7 +37,7 @@ cd Island
 ./make-app.sh --install
 ```
 
-This builds `Island.app`, copies it to `~/Applications` and opens it. Right-click the island for **Open at Login** and **Quit**.
+This builds `Island.app`, copies it to `~/Applications` and opens it. Right-click the island for **Settings…**, **Open at Login** and **Quit**.
 
 Pick a different icon with `ICON=Graphite ./make-app.sh --install` (`Notch`, `Graphite` or `Ink`).
 
@@ -55,7 +57,10 @@ Island asks for each of these the first time it needs it. Everything stays on yo
 |---|---|
 | `IslandApp.swift` | Starts the app, measures the notch, and creates a transparent, always-on-top, non-activating panel over it |
 | `IslandView.swift` | Draws every state of the island, including the custom `IslandShape` with animated ears |
-| `IslandModel.swift` | App state (`@Observable`), what shows beside the notch, hover delay, Open at Login |
+| `IslandModel.swift` | App state (`@Observable`), what shows beside the notch, opening/closing, Open at Login |
+| `AppSettings.swift` | Every setting, saved in `UserDefaults`, plus the Mac's Reduce Motion / Increase Contrast |
+| `SettingsView.swift` | The Settings window |
+| `HotKey.swift` | The global ⌃⌥I shortcut (Carbon hot key, so no Accessibility permission needed) |
 | `MusicController.swift` | Talks to Spotify / Music with AppleScript, driven by their playback notifications |
 | `AudioVisualiser.swift` | Core Audio process tap → private aggregate device → Goertzel filters → 4 bar levels |
 | `AccentColour.swift` | Picks a vivid main colour out of the album art |
@@ -82,7 +87,6 @@ Island is event-driven, so it does almost nothing until something happens:
 - [ ] AirPods connection pop-up
 - [ ] Mic / camera in-use indicator
 - [ ] File shelf
-- [ ] Settings window
 
 ## Licence
 

@@ -25,6 +25,7 @@ final class IslandHostingView<Content: View>: NSHostingView<Content> {
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: IslandPanel?
+    private var settingsWindow: NSWindow?
     private let model = IslandModel()
 
     // The panel is a fixed-size transparent box hanging from the top of the screen.
@@ -41,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.onOpenSettings = { [weak self] in self?.showSettings() }
         createPanel()
 
         // Plugging in a monitor or changing resolution moves the notch, so rebuild.
@@ -50,6 +52,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+    }
+
+    /// A normal window with the SwiftUI Settings form inside. Created once and reused.
+    private func showSettings() {
+        if settingsWindow == nil {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 480, height: 640),
+                styleMask: [.titled, .closable, .miniaturizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Island Settings"
+            window.isReleasedWhenClosed = false // keep it around so reopening is instant
+            window.contentView = NSHostingView(rootView: SettingsView(settings: AppSettings.shared, model: model))
+            window.center()
+            settingsWindow = window
+        }
+        // Island has no Dock icon, so we have to bring ourselves to the front for the window to show.
+        NSApp.activate()
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func screensChanged() {
