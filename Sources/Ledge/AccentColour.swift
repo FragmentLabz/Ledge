@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 
 extension NSImage {
     /// The main colour of a picture, picked so it looks good on a black island.
@@ -131,5 +132,62 @@ extension NSImage {
 
         // Darkest first, so bars go from deep at the bottom to bright at the top.
         return colours.sorted { $0.brightnessComponent < $1.brightnessComponent }
+    }
+}
+
+extension NSImage {
+    /// A copy no bigger than `maxPixels` on its longest side. Covers can be 3000x3000;
+    /// the island never shows them bigger than about 130 pixels, so there's no point keeping that.
+    func shrunk(to maxPixels: Int) -> NSImage? {
+        guard let cgImage = cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let longest = max(cgImage.width, cgImage.height)
+        guard longest > maxPixels else { return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height)) }
+        let scale = CGFloat(maxPixels) / CGFloat(longest)
+        let width = max(1, Int(CGFloat(cgImage.width) * scale))
+        let height = max(1, Int(CGFloat(cgImage.height) * scale))
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let small = context.makeImage() else { return nil }
+        return NSImage(cgImage: small, size: NSSize(width: width, height: height))
+    }
+
+    /// A small, punchier copy for painting the bars and lyrics with ("Album artwork"),
+    /// so dark covers still show up on black. Done once per song instead of every frame.
+    func tintVersion() -> NSImage? {
+        guard let small = shrunk(to: 160),
+              let cgImage = small.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let filter = CIFilter(name: "CIColorControls") else { return nil }
+        filter.setValue(CIImage(cgImage: cgImage), forKey: kCIInputImageKey)
+        filter.setValue(1.3, forKey: kCIInputSaturationKey)
+        filter.setValue(0.08, forKey: kCIInputBrightnessKey)
+        guard let output = filter.outputImage,
+              let result = Self.ciContext.createCGImage(output, from: output.extent) else { return nil }
+        return NSImage(cgImage: result, size: small.size)
+    }
+
+    private static let ciContext = CIContext()
+}
+
+/// Everything Ledge works out from one album cover. Made on a background thread,
+/// so a big cover arriving never makes the island stutter.
+struct ArtworkLook {
+    /// For showing the cover itself (small enough to draw cheaply).
+    let image: NSImage
+    /// For "Album artwork" bars and lyrics.
+    let tint: NSImage?
+    let accent: NSColor?
+    let palette: [NSColor]
+
+    init?(_ original: NSImage) {
+        guard let image = original.shrunk(to: 256) else { return nil }
+        self.image = image
+        tint = image.tintVersion()
+        accent = image.accentColour()
+        palette = image.palette()
     }
 }

@@ -266,10 +266,17 @@ struct LedgeView: View {
             .accessibilityLabel("Claude Code needs your input")
         case .working(_, _, let since):
             Wings(notchWidth: notch.width, wingWidth: 76, height: notch.height) {
-                Image(systemName: "sparkle")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.claude)
-                    .symbolEffect(.pulse, isActive: !settings.effectiveReduceMotion)
+                // Dims and brightens once a second, in step with the clock beside it.
+                // (A smooth pulse redraws the whole island every frame: ~7% CPU for as long as
+                // Claude works. This costs about nothing.)
+                let still = settings.effectiveReduceMotion
+                TimelineView(.periodic(from: since, by: 1)) { context in
+                    let tick = Int(context.date.timeIntervalSince(since))
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Color.claude)
+                        .opacity(still || tick.isMultiple(of: 2) ? 1 : 0.5)
+                }
             } right: {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Text(formatCountdown(context.date.timeIntervalSince(since)))
@@ -326,7 +333,7 @@ extension LedgeModel {
         case .album:
             return .solid(music.accentColour)
         case .artwork:
-            if let artwork = music.artwork { return .artwork(artwork) }
+            if let artwork = music.tintArtwork { return .artwork(artwork) }
             return .solid(music.accentColour)
         case .gradient:
             let colours = music.palette.map { Color(nsColor: $0) }
@@ -1189,20 +1196,27 @@ struct LyricsScroller: View {
     var body: some View {
         GeometryReader { geo in
             let focus = current ?? -1 // -1 = before the first line
-            VStack(spacing: 0) {
-                ForEach(lines.indices, id: \.self) { i in
-                    KaraokeLine(
-                        text: lines[i].text,
-                        fill: i == focus ? progress : 0,
-                        isCurrent: i == focus,
-                        tint: tint
-                    )
-                    .frame(width: geo.size.width, height: lineHeight)
+            // Only the lines that can be seen (plus one spare each side), not the whole song:
+            // this redraws 30 times a second.
+            let reach = Int((geo.size.height / 2) / lineHeight) + 2
+            let first = max(0, focus - reach)
+            let last = min(lines.count - 1, focus + reach)
+            ZStack {
+                if first <= last {
+                    ForEach(first...last, id: \.self) { i in
+                        KaraokeLine(
+                            text: lines[i].text,
+                            fill: i == focus ? progress : 0,
+                            isCurrent: i == focus,
+                            tint: tint
+                        )
+                        .frame(width: geo.size.width, height: lineHeight)
+                        // The current line sits in the middle; the rest stack above and below it.
+                        .offset(y: CGFloat(i - focus) * lineHeight)
+                    }
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            // Slide the whole column so the current line's middle sits at the middle of the box.
-            .offset(y: geo.size.height / 2 - (CGFloat(focus) + 0.5) * lineHeight)
+            .frame(width: geo.size.width, height: geo.size.height)
             .animation(animate ? .spring(response: 0.5, dampingFraction: 0.85) : nil, value: focus)
         }
         .clipped()
@@ -1297,12 +1311,11 @@ struct Tint: View {
         case .artwork(let artwork):
             Color.clear
                 .overlay {
+                    // Already small and brightened (MusicController.tintArtwork), so this is cheap
+                    // to draw every frame.
                     Image(nsImage: artwork)
                         .resizable()
                         .scaledToFill()
-                        // A little punchier so dark covers still show up on black.
-                        .saturation(1.3)
-                        .brightness(0.08)
                 }
                 .clipped()
         }

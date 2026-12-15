@@ -94,8 +94,10 @@ final class AudioVisualiser {
         let analyser = BandAnalyser(sampleRate: Float(format.mSampleRate))
         let publish: ([Float], Bool) -> Void = { [weak self] levels, signal in
             DispatchQueue.main.async {
-                self?.levels = levels
-                self?.hasSignal = signal
+                guard let self else { return }
+                self.levels = levels
+                // Setting it, even to the same value, makes SwiftUI re-check the views that use it.
+                if self.hasSignal != signal { self.hasSignal = signal }
             }
         }
         let status = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { _, inputData, _, _, _ in

@@ -50,6 +50,8 @@ final class MusicController {
     var accent: NSColor?
     /// The cover's main colours (darkest first), for the gradient bars.
     var palette: [NSColor] = []
+    /// A small, punchier copy of the cover for "Album artwork" bars and lyrics.
+    var tintArtwork: NSImage?
 
     var hasTrack: Bool { player != nil && !title.isEmpty }
 
@@ -66,8 +68,15 @@ final class MusicController {
     @ObservationIgnored private var positionDate = Date()
     @ObservationIgnored private var artworkKey = ""
     @ObservationIgnored private var timer: Timer?
+    /// AppleScript calls can take a while (or up to 2 s if the app hangs), so they all
+    /// run here, one at a time, instead of freezing the island. Only touch `scripts` and
+    /// `reportedErrors` on this queue.
+    private let scriptQueue = DispatchQueue(label: "ledge.applescript", qos: .userInitiated)
     @ObservationIgnored private var scripts: [String: NSAppleScript] = [:]
     @ObservationIgnored private var reportedErrors: Set<Int> = []
+    /// A check is running in the background / another was asked for meanwhile.
+    @ObservationIgnored private var polling = false
+    @ObservationIgnored private var pollAgain = false
     /// Players we're allowed to control, and ones we're asking about right now.
     @ObservationIgnored private var allowed: Set<Player> = []
     @ObservationIgnored private var asking: Set<Player> = []
@@ -132,7 +141,7 @@ final class MusicController {
     func seek(to seconds: Double) {
         guard let player, duration > 0 else { return }
         let target = max(0, min(seconds, duration - 1))
-        run("""
+        runInBackground("""
         with timeout of 2 seconds
             tell application "\(player.rawValue)" to set player position to \(target)
         end timeout
@@ -148,7 +157,7 @@ final class MusicController {
 
     private func send(_ command: String) {
         guard let player else { return }
-        run("""
+        runInBackground("""
         with timeout of 2 seconds
             tell application "\(player.rawValue)" to \(command)
         end timeout
@@ -159,18 +168,35 @@ final class MusicController {
 
     // MARK: Polling
 
+    /// Asks the players what's going on (in the background) and updates once they answer.
     private func poll() {
-        let snapshots = Player.allCases
-            .filter(\.isRunning)
-            .filter { hasPermission($0) }
-            .compactMap { snapshot(for: $0) }
-
-        // If both apps are open, prefer the one that's actually playing.
-        guard let best = snapshots.first(where: { $0.isPlaying }) ?? snapshots.first else {
-            if player != nil { clear() }
+        // One check at a time; if another is asked for meanwhile, do one more afterwards.
+        guard !polling else {
+            pollAgain = true
             return
         }
-        apply(best)
+        let players = Player.allCases
+            .filter(\.isRunning)
+            .filter { hasPermission($0) }
+        polling = true
+
+        scriptQueue.async { [weak self] in
+            guard let self else { return }
+            let snapshots = players.compactMap { self.snapshot(for: $0) }
+            DispatchQueue.main.async {
+                self.polling = false
+                // If both apps are open, prefer the one that's actually playing.
+                if let best = snapshots.first(where: { $0.isPlaying }) ?? snapshots.first {
+                    self.apply(best)
+                } else if self.player != nil {
+                    self.clear()
+                }
+                if self.pollAgain {
+                    self.pollAgain = false
+                    self.poll()
+                }
+            }
+        }
     }
 
     private func snapshot(for player: Player) -> Snapshot? {
@@ -256,10 +282,23 @@ final class MusicController {
         if wasPlaying { onPlayingChanged?(false) }
     }
 
-    private func setArtwork(_ image: NSImage?) {
-        artwork = image
-        accent = image?.accentColour()
-        palette = image?.palette() ?? []
+    private func setArtwork(_ look: ArtworkLook?) {
+        artwork = look?.image
+        tintArtwork = look?.tint
+        accent = look?.accent
+        palette = look?.palette ?? []
+    }
+
+    /// Shrinks the cover and picks its colours in the background, then shows it
+    /// if the song hasn't changed in the meantime.
+    private func showArtwork(_ data: Data, for key: String) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let image = NSImage(data: data), let look = ArtworkLook(image) else { return }
+            DispatchQueue.main.async {
+                guard let self, self.artworkKey == key else { return }
+                self.setArtwork(look)
+            }
+        }
     }
 
     // MARK: Artwork
@@ -275,12 +314,8 @@ final class MusicController {
             // Spotify gives us a web link to the cover, so download it in the background.
             guard let urlString = s.artworkURL, let url = URL(string: urlString) else { return }
             URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-                guard let data, let image = NSImage(data: data) else { return }
-                DispatchQueue.main.async {
-                    // Only use it if the song hasn't changed while we were downloading.
-                    guard let self, self.artworkKey == key else { return }
-                    self.setArtwork(image)
-                }
+                guard let data else { return }
+                self?.showArtwork(data, for: key)
             }.resume()
 
         case .music:
@@ -294,8 +329,9 @@ final class MusicController {
                 end tell
             end timeout
             """
-            if let data = run(source)?.data, !data.isEmpty, let image = NSImage(data: data) {
-                setArtwork(image)
+            scriptQueue.async { [weak self] in
+                guard let self, let data = self.run(source)?.data, !data.isEmpty else { return }
+                self.showArtwork(data, for: key)
             }
         }
     }
@@ -341,8 +377,17 @@ final class MusicController {
 
     // MARK: AppleScript runner
 
+    /// Sends a command without waiting for the answer.
+    private func runInBackground(_ source: String) {
+        scriptQueue.async { [weak self] in
+            self?.run(source)
+        }
+    }
+
+    /// Runs a script and waits for the answer. Only call this on `scriptQueue`.
     @discardableResult
     private func run(_ source: String) -> NSAppleEventDescriptor? {
+        dispatchPrecondition(condition: .onQueue(scriptQueue))
         let script: NSAppleScript
         if let cached = scripts[source] {
             script = cached

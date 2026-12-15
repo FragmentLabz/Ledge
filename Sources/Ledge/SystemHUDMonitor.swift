@@ -1,3 +1,4 @@
+import AppKit
 import AudioToolbox
 import CoreAudio
 import CoreGraphics
@@ -42,12 +43,30 @@ final class SystemHUDMonitor {
         attachToDefaultDevice()
 
         if Self.getBrightness != nil {
-            lastBrightness = readBrightness()
-            brightnessTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
-                self?.checkBrightness()
-            }
-            brightnessTimer?.tolerance = 0.05
+            startBrightnessChecks()
+            // No point checking while the screen is off (lid closed, display asleep).
+            let workspace = NSWorkspace.shared.notificationCenter
+            sleepObservers = [
+                workspace.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                    self?.brightnessTimer?.invalidate()
+                    self?.brightnessTimer = nil
+                },
+                workspace.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                    self?.startBrightnessChecks()
+                },
+            ]
         }
+    }
+
+    private var sleepObservers: [NSObjectProtocol] = []
+
+    private func startBrightnessChecks() {
+        brightnessTimer?.invalidate()
+        lastBrightness = readBrightness()
+        brightnessTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            self?.checkBrightness()
+        }
+        brightnessTimer?.tolerance = 0.05
     }
 
     // MARK: Volume (Core Audio listeners)
