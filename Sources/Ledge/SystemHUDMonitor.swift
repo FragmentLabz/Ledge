@@ -13,6 +13,8 @@ import Foundation
 final class SystemHUDMonitor {
     var onVolume: ((Float, Bool) -> Void)?   // level 0...1, muted
     var onBrightness: ((Float) -> Void)?     // level 0...1
+    /// Sound output switched (e.g. AirPods connected) - a good moment to check headphone battery.
+    var onOutputDeviceChanged: (() -> Void)?
 
     private let unknown = AudioObjectID(kAudioObjectUnknown)
     private var listenedDevice = AudioObjectID(kAudioObjectUnknown)
@@ -98,6 +100,7 @@ final class SystemHUDMonitor {
             lastVolume = reading.volume
             lastMuted = reading.muted
         }
+        onOutputDeviceChanged?()
     }
 
     private func volumeMaybeChanged() {

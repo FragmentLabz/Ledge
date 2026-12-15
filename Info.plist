@@ -3,36 +3,51 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Island</string>
+    <string>Ledge</string>
     <key>CFBundleDisplayName</key>
-    <string>Island</string>
+    <string>Ledge</string>
     <key>CFBundleIdentifier</key>
-    <string>com.jerry.island</string>
+    <string>com.jerry.ledge</string>
     <key>CFBundleExecutable</key>
-    <string>Island</string>
+    <string>Ledge</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1</string>
+    <string>1.3</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>7</string>
+    <!-- ledge:// links, used by the Claude Code hook script to tell Ledge what's happening. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.jerry.ledge</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>ledge</string>
+            </array>
+        </dict>
+    </array>
     <key>LSMinimumSystemVersion</key>
     <string>14.2</string>
     <!-- No Dock icon and no menu bar: the island is the whole app. -->
     <key>LSUIElement</key>
     <true/>
-    <!-- The message macOS shows when Island first asks to control Spotify or Music. -->
-    <!-- The message macOS shows when Island first asks for your calendars. -->
+    <!-- The message macOS shows when Ledge first asks to control Spotify or Music. -->
+    <!-- The message macOS shows when Ledge first asks to use Bluetooth. -->
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Ledge shows the battery of your connected headphones and AirPods.</string>
+    <!-- The message macOS shows when Ledge first asks for your calendars. -->
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Island shows your next event in the notch.</string>
+    <string>Ledge shows your next event in the notch.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Island shows your next event in the notch.</string>
-    <!-- The message macOS shows when Island first asks to hear system audio. -->
+    <string>Ledge shows your next event in the notch.</string>
+    <!-- The message macOS shows when Ledge first asks to hear system audio. -->
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Island listens to what's playing so the equaliser bars move with the music. Nothing is recorded or saved.</string>
+    <string>Ledge listens to what's playing so the equaliser bars move with the music. Nothing is recorded or saved.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Island shows what's playing in Spotify or Apple Music and lets you play, pause and skip from the notch.</string>
+    <string>Ledge shows what's playing in Spotify or Apple Music and lets you play, pause and skip from the notch.</string>
 </dict>
 </plist>

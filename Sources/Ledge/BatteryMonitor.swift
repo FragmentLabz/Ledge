@@ -14,6 +14,10 @@ final class BatteryMonitor {
 
     /// Called the moment a charger is plugged in, with the battery %.
     @ObservationIgnored var onPluggedIn: ((Int) -> Void)?
+    /// Called once when the battery drops to 20%, and again at 10%.
+    @ObservationIgnored var onLowBattery: ((Int) -> Void)?
+    /// The last warning we gave (100 = none yet). Reset when you plug in.
+    @ObservationIgnored private var lastWarning = 100
     @ObservationIgnored private var hasReadOnce = false
 
     init() {
@@ -59,6 +63,16 @@ final class BatteryMonitor {
                 onPluggedIn?(level)
             }
             isPluggedIn = pluggedIn
+
+            if pluggedIn {
+                lastWarning = 100
+            } else if hasBattery {
+                for threshold in [10, 20] where level <= threshold && lastWarning > threshold {
+                    lastWarning = threshold
+                    if hasReadOnce { onLowBattery?(level) }
+                    break
+                }
+            }
         }
         hasReadOnce = true
     }

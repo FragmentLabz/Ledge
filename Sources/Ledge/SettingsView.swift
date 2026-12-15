@@ -3,7 +3,7 @@ import SwiftUI
 /// The Settings window (right-click the island → Settings…).
 struct SettingsView: View {
     let settings: AppSettings
-    let model: IslandModel
+    let model: LedgeModel
 
     private var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
@@ -37,11 +37,11 @@ struct SettingsView: View {
                 .disabled(settings.effectiveReduceMotion)
 
                 Toggle("Tap the trackpad when it opens", isOn: settings.binding(\.haptics))
-                Toggle("Open and close with ⌃⌥I", isOn: settings.binding(\.keyboardShortcut))
+                Toggle("Open and close with ⌃⌥L", isOn: settings.binding(\.keyboardShortcut))
             } header: {
                 Text("Opening")
             } footer: {
-                Text("⌃⌥I works from any app, so you never have to aim for the notch.")
+                Text("⌃⌥L works from any app, so you never have to aim for the notch.")
             }
 
             Section("Show") {
@@ -52,6 +52,52 @@ struct SettingsView: View {
                 Toggle("Next calendar event", isOn: settings.binding(\.showCalendar))
                 Toggle("Volume and brightness pop-ups", isOn: settings.binding(\.showVolumeBrightness))
                 Toggle("Charging glow", isOn: settings.binding(\.showCharging))
+                Toggle("Low battery alerts (20% and 10%)", isOn: settings.binding(\.showLowBattery))
+                Toggle("Headphone and AirPods battery", isOn: settings.binding(\.showHeadphones))
+                Toggle("Lyrics button", isOn: settings.binding(\.showLyrics))
+                    .disabled(!settings.showMusic)
+            }
+
+            Section {
+                TextField("City", text: settings.binding(\.weatherCity), prompt: Text("e.g. London"))
+            } header: {
+                Text("Weather")
+            } footer: {
+                Text("Leave blank to hide the weather. Uses the free Open-Meteo service, so Ledge never needs your location.")
+            }
+
+            Section {
+                Toggle("Show Claude Code in the notch", isOn: settings.binding(\.showClaudeCode))
+                HStack {
+                    Button(ClaudeCodeSetup.isInstalled ? "Reinstall Claude Code hooks" : "Set up Claude Code") {
+                        model.installClaudeHooks()
+                    }
+                    if let message = model.claudeSetupMessage {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("Claude Code")
+            } footer: {
+                Text("Adds a small hook to ~/.claude/settings.json (a backup of the original is saved next to it), so the notch shows when Claude Code is working, needs you, or is done.")
+            }
+
+            Section("Display") {
+                Picker("Keep display awake", selection: settings.binding(\.keepAwake)) {
+                    Text("Never").tag(KeepAwakeMode.off)
+                    Text("While music plays").tag(KeepAwakeMode.whilePlaying)
+                    Text("Always").tag(KeepAwakeMode.always)
+                }
+            }
+
+            Section {
+                Toggle("Show on the lock screen", isOn: settings.binding(\.showOnLockScreen))
+            } header: {
+                Text("Lock screen")
+            } footer: {
+                Text("While your Mac is locked, Ledge only shows music, battery, charging and timers. Your calendar stays hidden.")
             }
 
             Section("Look") {
@@ -68,7 +114,7 @@ struct SettingsView: View {
             } header: {
                 Text("Accessibility")
             } footer: {
-                Text("Island also follows Reduce Motion and Increase Contrast in System Settings → Accessibility → Display. Reduce motion swaps the bounce for a fade and keeps the equaliser still.")
+                Text("Ledge also follows Reduce Motion and Increase Contrast in System Settings → Accessibility → Display. Reduce motion swaps the bounce for a fade and keeps the equaliser still.")
             }
 
             Section("General") {
@@ -82,6 +128,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 640)
+        .frame(width: 480, height: 720)
     }
 }

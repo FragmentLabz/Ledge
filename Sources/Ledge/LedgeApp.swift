@@ -4,7 +4,7 @@ import SwiftUI
 // A borderless panel that floats over the menu bar.
 // It can never become the "active" window, so hovering it doesn't steal focus
 // from whatever app you're using.
-final class IslandPanel: NSPanel {
+final class LedgePanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -18,20 +18,20 @@ final class IslandPanel: NSPanel {
 /// The view that hosts SwiftUI inside the panel.
 /// `acceptsFirstMouse` = true means a click on a button works straight away,
 /// instead of the first click being spent "focusing" the window.
-final class IslandHostingView<Content: View>: NSHostingView<Content> {
+final class LedgeHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var panel: IslandPanel?
+    private var panel: LedgePanel?
     private var settingsWindow: NSWindow?
-    private let model = IslandModel()
+    private let model = LedgeModel()
 
     // The panel is a fixed-size transparent box hanging from the top of the screen.
     // SwiftUI draws the black island inside it and animates its size.
     // Clicks on the transparent parts pass straight through to whatever is underneath.
-    private let panelSize = CGSize(width: 640, height: 260)
+    private let panelSize = CGSize(width: 760, height: 280)
 
     static func main() {
         let app = NSApplication.shared
@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.onOpenSettings = { [weak self] in self?.showSettings() }
+        model.onLockScreenSettingChanged = { [weak self] in self?.screensChanged() }
         createPanel()
 
         // Plugging in a monitor or changing resolution moves the notch, so rebuild.
@@ -63,15 +64,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "Island Settings"
+            window.title = "Ledge Settings"
             window.isReleasedWhenClosed = false // keep it around so reopening is instant
             window.contentView = NSHostingView(rootView: SettingsView(settings: AppSettings.shared, model: model))
             window.center()
             settingsWindow = window
         }
-        // Island has no Dock icon, so we have to bring ourselves to the front for the window to show.
+        // Ledge has no Dock icon, so we have to bring ourselves to the front for the window to show.
         NSApp.activate()
         settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// macOS hands us ledge:// links here (sent by the Claude Code hook script).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { model.handle(url) }
     }
 
     @objc private func screensChanged() {
@@ -93,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             height: panelSize.height
         )
 
-        let panel = IslandPanel(
+        let panel = LedgePanel(
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
@@ -109,13 +115,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Show on every desktop/Space, and over full-screen apps too.
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
 
-        let hosting = IslandHostingView(rootView: IslandView(notch: notch, model: model).environment(\.colorScheme, .dark))
+        let hosting = LedgeHostingView(rootView: LedgeView(notch: notch, model: model).environment(\.colorScheme, .dark))
         hosting.sizingOptions = [] // don't let SwiftUI resize the window
         hosting.frame = NSRect(origin: .zero, size: panelSize)
         panel.contentView = hosting
 
         panel.orderFrontRegardless()
         self.panel = panel
+
+        // Lift the island above the lock screen (see LockScreen.swift).
+        if AppSettings.shared.showOnLockScreen {
+            LockScreen.show(panel)
+        }
     }
 
     /// Works out how big the physical notch is.

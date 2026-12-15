@@ -66,7 +66,7 @@ final class AudioVisualiser {
         // 3. A private aggregate device that contains the tap, clocked by your speakers.
         let outputUID = try defaultOutputUID()
         let aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "Island Visualiser",
+            kAudioAggregateDeviceNameKey: "Ledge Visualiser",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: outputUID,
             kAudioAggregateDeviceIsPrivateKey: true,

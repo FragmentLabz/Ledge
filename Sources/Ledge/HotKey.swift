@@ -11,8 +11,8 @@ final class HotKey {
     private var handlerRef: EventHandlerRef?
     private let action: () -> Void
 
-    /// ⌃⌥I by default ("I" for Island).
-    init?(keyCode: UInt32 = UInt32(kVK_ANSI_I), modifiers: UInt32 = UInt32(controlKey | optionKey), action: @escaping () -> Void) {
+    /// ⌃⌥L by default ("L" for Ledge).
+    init?(keyCode: UInt32 = UInt32(kVK_ANSI_L), modifiers: UInt32 = UInt32(controlKey | optionKey), action: @escaping () -> Void) {
         self.action = action
 
         // Carbon is a C API: like the battery callback, we hand it `self` as a raw pointer.
@@ -25,7 +25,7 @@ final class HotKey {
         }, 1, &eventType, pointer, &handlerRef)
         guard installed == 0 else { return nil }
 
-        let id = EventHotKeyID(signature: OSType(0x4953_4C44), id: 1) // "ISLD"
+        let id = EventHotKeyID(signature: OSType(0x4C44_4745), id: 1) // "LDGE"
         let registered = RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
         guard registered == 0 else { return nil }
     }

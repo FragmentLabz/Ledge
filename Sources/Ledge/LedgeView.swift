@@ -1,9 +1,9 @@
 import SwiftUI
 
-struct IslandView: View {
+struct LedgeView: View {
     /// Size of the real notch, so the closed island matches it exactly.
     let notch: CGSize
-    let model: IslandModel
+    let model: LedgeModel
 
     private var settings: AppSettings { model.settings }
     private var expanded: Bool { model.expanded }
@@ -20,15 +20,24 @@ struct IslandView: View {
         case .timer, .timerDone: return 64
         case .volume, .brightness: return 70
         case .charging: return 58
+        case .headphones: return 64
+        case .lowBattery: return 58
+        case .claude: return 76
+        case .claudeDone: return 64
         }
     }
 
     /// Size of the open island before "Larger text" scaling.
     private var baseExpandedSize: CGSize {
-        if showsMusicPage { return CGSize(width: 460, height: 180) }
+        if showsMusicPage {
+            // A bit wider with lyrics, so lines fit.
+            let wide = model.showLyricsPage && settings.showLyrics
+            return CGSize(width: wide ? 540 : 460, height: 180)
+        }
         var height: CGFloat = 128
         if settings.showTimer { height += 38 }
-        if settings.showCalendar && model.calendar.nextTitle != nil { height += 26 }
+        if model.showsCalendar && model.calendar.nextTitle != nil { height += 26 }
+        if settings.showClaudeCode && model.claude.isActive { height += 26 }
         return CGSize(width: 460, height: height)
     }
 
@@ -79,7 +88,7 @@ struct IslandView: View {
         .background(alignment: .top) {
             // Square top edge flush with the screen, ears at the top, rounded bottom corners.
             // Negative padding lets the ears poke out past the island's sides.
-            IslandShape(bottomRadius: expanded ? 32 : 10, earRadius: earRadius)
+            LedgeShape(bottomRadius: expanded ? 32 : 10, earRadius: earRadius)
                 .fill(.black)
                 .padding(.horizontal, -earRadius)
                 .shadow(color: .black.opacity(expanded ? 0.45 : 0), radius: 14, y: 6)
@@ -91,6 +100,7 @@ struct IslandView: View {
         .animation(settings.animation, value: model.activityKind)
         .animation(settings.animation, value: showsMusicPage)
         .animation(settings.animation, value: settings.textScale)
+        .animation(settings.animation, value: model.showLyricsPage)
         .onHover { hovering in
             model.hoverChanged(hovering)
         }
@@ -107,11 +117,11 @@ struct IslandView: View {
                 ))
             }
             Divider()
-            Button("Quit Island") { NSApp.terminate(nil) }
+            Button("Quit Ledge") { NSApp.terminate(nil) }
         }
-        // VoiceOver: treat the island as one container called "Island" that can be opened.
+        // VoiceOver: treat the island as one container called "Ledge" that can be opened.
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Island")
+        .accessibilityLabel("Ledge")
         .accessibilityAction(named: Text(expanded ? "Close" : "Open")) { model.toggle() }
         // Pin the island to the top-centre of the transparent panel.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -192,7 +202,90 @@ struct IslandView: View {
                     .foregroundStyle(.green)
             }
             .accessibilityLabel("Charging, \(model.chargingLevel) percent")
+
+        case .lowBattery:
+            Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
+                Image(systemName: "battery.25percent")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.red)
+            } right: {
+                Text("\(model.lowBatteryLevel)%")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.red)
+            }
+            .accessibilityLabel("Low battery, \(model.lowBatteryLevel) percent")
+
+        case .claude:
+            claudeWings
+
+        case .claudeDone:
+            Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.green)
+            } right: {
+                Text(formatCountdown(model.claudeDoneTime))
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.green)
+            }
+            .accessibilityLabel("Claude Code finished")
+
+        case .headphones:
+            if let battery = model.transientHeadphones ?? model.headphones.connected {
+                Wings(notchWidth: notch.width, wingWidth: wing, height: notch.height) {
+                    Image(systemName: battery.symbol)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                } right: {
+                    Text(battery.main.map { "\($0)%" } ?? "")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(batteryColour(battery.main))
+                }
+                .accessibilityLabel("\(battery.name) connected, \(battery.main ?? 0) percent battery")
+            }
         }
+    }
+
+    @ViewBuilder
+    private var claudeWings: some View {
+        switch model.claude.state {
+        case .needsYou:
+            Wings(notchWidth: notch.width, wingWidth: 76, height: notch.height) {
+                Image(systemName: "hand.raised.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.yellow)
+            } right: {
+                Text("Needs you")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.yellow)
+            }
+            .accessibilityLabel("Claude Code needs your input")
+        case .working(_, _, let since):
+            Wings(notchWidth: notch.width, wingWidth: 76, height: notch.height) {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color.claude)
+                    .symbolEffect(.pulse, isActive: !settings.effectiveReduceMotion)
+            } right: {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(formatCountdown(context.date.timeIntervalSince(since)))
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.claude)
+                }
+            }
+            .accessibilityLabel("Claude Code is working")
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    private func batteryColour(_ level: Int?) -> Color {
+        guard let level else { return .white }
+        return level <= 20 ? .red : .green
     }
 
     private func hudSymbol(_ kind: ActivityKind) -> String {
@@ -218,7 +311,7 @@ extension MusicController {
     }
 }
 
-extension IslandModel {
+extension LedgeModel {
     /// Colour for the equaliser and progress bar, following Settings → Equaliser colour.
     var barColour: Color {
         settings.barColour == .white ? .white : music.accentColour
@@ -230,7 +323,7 @@ extension IslandModel {
 /// Like a rounded rectangle, but with concave "ears" at the top corners so the
 /// island flows out of the screen edge, the way the iPhone's Dynamic Island does
 /// out of the display. `rect` includes the ears.
-struct IslandShape: Shape {
+struct LedgeShape: Shape {
     var bottomRadius: CGFloat
     var earRadius: CGFloat
 
@@ -440,7 +533,7 @@ struct ArtworkView: View {
 // MARK: - Open island: music page
 
 struct ExpandedMusic: View {
-    let model: IslandModel
+    let model: LedgeModel
     let notchHeight: CGFloat
 
     private var music: MusicController { model.music }
@@ -451,21 +544,29 @@ struct ExpandedMusic: View {
             HeaderRow(model: model)
                 .frame(height: notchHeight)
 
+            if model.showOutputs {
+                OutputPicker(model: model)
+                    .frame(height: 64)
+            } else {
             HStack(spacing: 14) {
-                ArtworkView(image: music.artwork, size: 64, corner: 12)
+                if model.showLyricsPage && model.settings.showLyrics {
+                    LyricsView(model: model)
+                } else {
+                    ArtworkView(image: music.artwork, size: 64, corner: 12)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(music.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                    Text(music.artist)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(music.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                        Text(music.artist)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
+                            .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+
+                    Spacer(minLength: 8)
                 }
-                .accessibilityElement(children: .combine)
-
-                Spacer(minLength: 8)
 
                 HStack(spacing: 16) {
                     ControlButton(symbol: "backward.fill", size: 16, label: "Previous track") { music.previous() }
@@ -476,6 +577,8 @@ struct ExpandedMusic: View {
                     ) { music.playPause() }
                     ControlButton(symbol: "forward.fill", size: 16, label: "Next track") { music.next() }
                 }
+            }
+            .frame(height: 64)
             }
 
             ProgressRow(music: music, colour: model.barColour)
@@ -488,7 +591,7 @@ struct ExpandedMusic: View {
 /// The row beside the camera on the music page: time (or timer) on the left,
 /// a button to the home page and the battery on the right.
 struct HeaderRow: View {
-    let model: IslandModel
+    let model: LedgeModel
 
     var body: some View {
         HStack {
@@ -508,6 +611,22 @@ struct HeaderRow: View {
             .font(.system(size: 13, weight: .semibold, design: .rounded))
 
             Spacer()
+
+            OutputButton(model: model)
+
+            if model.settings.showLyrics {
+                Button {
+                    withAnimation(model.settings.animation) { model.showLyricsPage.toggle() }
+                } label: {
+                    Image(systemName: model.showLyricsPage ? "quote.bubble.fill" : "quote.bubble")
+                        .font(.system(size: 12))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(model.showLyricsPage ? "Hide lyrics" : "Show lyrics")
+                .help(model.showLyricsPage ? "Hide lyrics" : "Lyrics")
+            }
 
             Button {
                 withAnimation(model.settings.animation) { model.showHome = true }
@@ -546,7 +665,10 @@ struct ProgressRow: View {
     var body: some View {
         // Redraw twice a second so the bar creeps along smoothly.
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            let current = music.currentPosition(at: context.date)
+            let playing = music.currentPosition(at: context.date)
+            let dragging = music.scrubFraction != nil
+            // While you drag, show where you're dragging to instead of where the song is.
+            let current = music.scrubFraction.map { $0 * music.duration } ?? playing
             let fraction = music.duration > 0 ? min(max(current / music.duration, 0), 1) : 0
 
             HStack(spacing: 10) {
@@ -558,8 +680,24 @@ struct ProgressRow: View {
                         Capsule().fill(colour)
                             .frame(width: geo.size.width * CGFloat(fraction))
                     }
+                    // The bar grows a little while you drag it.
+                    .frame(height: dragging ? 8 : 4)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { value in
+                                music.scrubFraction = Double(min(max(value.location.x / geo.size.width, 0), 1))
+                            }
+                            .onEnded { value in
+                                let target = Double(min(max(value.location.x / geo.size.width, 0), 1))
+                                music.seek(to: target * music.duration)
+                                music.scrubFraction = nil
+                            }
+                    )
+                    .animation(.easeOut(duration: 0.15), value: dragging)
                 }
-                .frame(height: 4)
+                .frame(height: 16) // a bigger area to grab than the thin bar itself
                 Text(formatCountdown(music.duration))
                     .frame(width: 36, alignment: .trailing)
             }
@@ -568,6 +706,14 @@ struct ProgressRow: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Song position")
             .accessibilityValue("\(formatCountdown(current)) of \(formatCountdown(music.duration))")
+            // VoiceOver: swipe up/down to skip 10 seconds.
+            .accessibilityAdjustableAction { direction in
+                if direction == .increment {
+                    music.seek(to: playing + 10)
+                } else if direction == .decrement {
+                    music.seek(to: playing - 10)
+                }
+            }
         }
     }
 }
@@ -575,7 +721,7 @@ struct ProgressRow: View {
 // MARK: - Open island: home page (clock, calendar, timer)
 
 struct ExpandedHome: View {
-    let model: IslandModel
+    let model: LedgeModel
     let notchHeight: CGFloat
 
     var body: some View {
@@ -597,9 +743,14 @@ struct ExpandedHome: View {
                     .help("Music player")
                 }
                 Spacer()
+                OutputButton(model: model)
             }
             .frame(height: notchHeight)
 
+            if model.showOutputs {
+                OutputPicker(model: model)
+                    .frame(height: 61)
+            } else {
             HStack(alignment: .center) {
                 // TimelineView redraws its contents on a schedule - here, every second.
                 TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -607,21 +758,42 @@ struct ExpandedHome: View {
                         Text(context.date, format: .dateTime.hour().minute())
                             .font(.system(size: 36, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                        Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
+                        HStack(spacing: 8) {
+                            Text(context.date, format: .dateTime.weekday(.wide).day().month(.wide))
+                            if let temperature = model.weather.temperature {
+                                HStack(spacing: 3) {
+                                    Image(systemName: model.weather.symbol)
+                                        .symbolRenderingMode(.multicolor)
+                                    Text("\(temperature)°")
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(temperature) degrees in \(model.weather.place ?? "your city")")
+                            }
+                        }
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
                     }
                     .accessibilityElement(children: .combine)
                 }
 
                 Spacer()
 
-                if model.battery.hasBattery {
-                    BatteryView(level: model.battery.level, charging: model.battery.isCharging)
+                VStack(alignment: .trailing, spacing: 6) {
+                    if model.battery.hasBattery {
+                        BatteryView(level: model.battery.level, charging: model.battery.isCharging)
+                    }
+                    if model.settings.showHeadphones, let headphones = model.headphones.connected, headphones.main != nil {
+                        HeadphonesView(battery: headphones)
+                    }
                 }
             }
+            }
 
-            if model.settings.showCalendar {
+            if model.settings.showClaudeCode && model.claude.isActive {
+                ClaudeRow(claude: model.claude)
+            }
+
+            if model.showsCalendar {
                 EventLine(calendar: model.calendar)
             }
 
@@ -749,6 +921,208 @@ struct BatteryView: View {
         case 26...50: return "battery.50percent"
         case 11...25: return "battery.25percent"
         default: return "battery.0percent"
+        }
+    }
+}
+
+// MARK: - Headphones
+
+/// "🎧 L 80%  R 78%  Case 50%" or "🎧 29%"
+struct HeadphonesView: View {
+    let battery: HeadphoneBattery
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: battery.symbol)
+                .font(.system(size: 13))
+            if battery.hasEarbuds {
+                if let left = battery.left { Text("L \(left)%") }
+                if let right = battery.right { Text("R \(right)%") }
+                if let caseLevel = battery.caseLevel {
+                    Text("Case \(caseLevel)%")
+                        .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
+                }
+            } else if let level = battery.main {
+                Text("\(level)%")
+            }
+        }
+        .font(.system(size: 12, weight: .semibold, design: .rounded))
+        .monospacedDigit()
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(description)
+    }
+
+    private var description: String {
+        var parts = [battery.name]
+        if let left = battery.left { parts.append("left \(left) percent") }
+        if let right = battery.right { parts.append("right \(right) percent") }
+        if let caseLevel = battery.caseLevel { parts.append("case \(caseLevel) percent") }
+        if !battery.hasEarbuds, let level = battery.main { parts.append("\(level) percent") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+// MARK: - Lyrics
+
+/// Synced lyrics: the line being sung, with the one before and after faded.
+struct LyricsView: View {
+    let model: LedgeModel
+
+    private var lyrics: LyricsService { model.lyrics }
+    private var music: MusicController { model.music }
+
+    var body: some View {
+        Group {
+            switch lyrics.state {
+            case .idle, .loading:
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Finding lyrics")
+            case .notFound:
+                Text("No lyrics found for this song")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
+            case .plain:
+                // Not synced: just let you scroll through them.
+                ScrollView {
+                    Text(lyrics.plainText)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            case .synced:
+                TimelineView(.periodic(from: .now, by: 0.25)) { context in
+                    // A tiny head start so each line appears as it's sung, not just after.
+                    let index = lyrics.lineIndex(at: music.currentPosition(at: context.date) + 0.3)
+                    VStack(spacing: 4) {
+                        Text(line(index.map { $0 - 1 }))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.35))
+                        Text(line(index))
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(model.barColour)
+                        Text(line(index.map { $0 + 1 } ?? 0))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(maxWidth: .infinity)
+                    .animation(model.settings.effectiveReduceMotion ? nil : .easeInOut(duration: 0.25), value: index)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(line(index))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Look the lyrics up when this view appears, and again whenever the song changes.
+        .task(id: "\(music.title)|\(music.artist)") {
+            lyrics.load(title: music.title, artist: music.artist, duration: music.duration)
+        }
+    }
+
+    private func line(_ index: Int?) -> String {
+        guard let index, lyrics.lines.indices.contains(index) else { return " " }
+        return lyrics.lines[index].text
+    }
+}
+
+// MARK: - Sound output
+
+extension Color {
+    /// Claude's warm orange.
+    static let claude = Color(red: 0.85, green: 0.47, blue: 0.34)
+}
+
+/// The small speaker icon that opens the output picker.
+struct OutputButton: View {
+    let model: LedgeModel
+
+    var body: some View {
+        Button {
+            model.toggleOutputs()
+        } label: {
+            Image(systemName: model.showOutputs ? "xmark.circle.fill" : model.currentOutputSymbol)
+                .font(.system(size: 12))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.showOutputs ? "Close sound output" : "Choose sound output")
+        .help("Sound output")
+    }
+}
+
+/// A row of round buttons, one per speaker / headphones, like Control Centre.
+struct OutputPicker: View {
+    let model: LedgeModel
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(model.outputDevices) { device in
+                    let selected = device.id == model.currentOutput
+                    Button {
+                        model.selectOutput(device)
+                    } label: {
+                        VStack(spacing: 5) {
+                            Image(systemName: device.symbol)
+                                .font(.system(size: 16, weight: .medium))
+                                .frame(width: 38, height: 38)
+                                .background(Circle().fill(selected ? Color.white : Color.white.opacity(AppSettings.shared.pillOpacity)))
+                                .foregroundStyle(selected ? Color.black : Color.white)
+                            Text(device.shortName)
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(1)
+                                .frame(width: 72)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(device.name)
+                    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+            .padding(.horizontal, 4)
+            .frame(maxHeight: .infinity)
+        }
+        .foregroundStyle(.white)
+    }
+}
+
+// MARK: - Claude Code
+
+/// "✳ Claude Code · Ledge — Editing files · 1:23" on the home page.
+struct ClaudeRow: View {
+    let claude: ClaudeCodeMonitor
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            HStack(spacing: 6) {
+                switch claude.state {
+                case .working(let project, let tool, let since):
+                    Image(systemName: "sparkle").foregroundStyle(Color.claude)
+                    Text(project).lineLimit(1)
+                    Text("·").foregroundStyle(.white.opacity(0.4))
+                    Text(ClaudeCodeMonitor.describe(tool: tool))
+                        .foregroundStyle(.white.opacity(AppSettings.shared.secondaryOpacity))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(formatCountdown(context.date.timeIntervalSince(since)))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.claude)
+                case .needsYou(let project):
+                    Image(systemName: "hand.raised.fill").foregroundStyle(.yellow)
+                    Text(project).lineLimit(1)
+                    Text("·").foregroundStyle(.white.opacity(0.4))
+                    Text("Claude needs your input").foregroundStyle(.yellow)
+                    Spacer(minLength: 0)
+                case .idle:
+                    EmptyView()
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .accessibilityElement(children: .combine)
         }
     }
 }

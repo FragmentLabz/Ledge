@@ -50,6 +50,9 @@ final class MusicController {
 
     var hasTrack: Bool { player != nil && !title.isEmpty }
 
+    /// While you drag the progress bar: where you're dragging to (0...1). nil = not dragging.
+    var scrubFraction: Double?
+
     /// Called whenever music starts or stops, so the visualiser only listens while it's needed.
     @ObservationIgnored var onPlayingChanged: ((Bool) -> Void)?
 
@@ -67,7 +70,7 @@ final class MusicController {
 
         // Spotify and Music both broadcast a message whenever a song changes or
         // playback starts/pauses. Listening for those means we don't have to keep
-        // asking - Island does nothing until something actually happens.
+        // asking - Ledge does nothing until something actually happens.
         let broadcasts = DistributedNotificationCenter.default()
         for name in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
             observers.append(broadcasts.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
@@ -116,6 +119,20 @@ final class MusicController {
 
     // MARK: Controls - Spotify and Music happen to use the same command names.
 
+    /// Jump to a point in the song (both apps call it "player position", in seconds).
+    func seek(to seconds: Double) {
+        guard let player, duration > 0 else { return }
+        let target = max(0, min(seconds, duration - 1))
+        run("""
+        with timeout of 2 seconds
+            tell application "\(player.rawValue)" to set player position to \(target)
+        end timeout
+        """)
+        // Update straight away so the bar doesn't jump back while we wait for the app.
+        position = target
+        positionDate = Date()
+    }
+
     func playPause() { send("playpause") }
     func next() { send("next track") }
     func previous() { send("previous track") }
@@ -146,7 +163,7 @@ final class MusicController {
 
     private func snapshot(for player: Player) -> Snapshot? {
         // `with timeout of 2 seconds` = if the app hangs, give up after 2 s instead of
-        // freezing Island for the default 2 minutes.
+        // freezing Ledge for the default 2 minutes.
         // Both scripts return a list: {state, title, artist, duration in seconds, position, artwork url}
         let source: String
         switch player {

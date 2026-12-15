@@ -10,6 +10,10 @@ enum BarColour: String, CaseIterable {
     case album, white
 }
 
+enum KeepAwakeMode: String, CaseIterable {
+    case off, whilePlaying, always
+}
+
 /// Everything you can change in Settings, saved between launches.
 ///
 /// There's one shared copy (`AppSettings.shared`). Because it's @Observable,
@@ -33,6 +37,14 @@ final class AppSettings {
     var showCalendar = true
     var showVolumeBrightness = true
     var showCharging = true
+    var showHeadphones = true
+    var showLyrics = true
+    var showOnLockScreen = true
+    var showLowBattery = true
+    var showClaudeCode = true
+    /// Blank = no weather.
+    var weatherCity = ""
+    var keepAwake: KeepAwakeMode = .off
 
     // Look
     var barColour: BarColour = .album
@@ -53,7 +65,7 @@ final class AppSettings {
 
     private init() {
         load()
-        // Follow the Mac's Reduce Motion / Increase Contrast if they change while Island is open.
+        // Follow the Mac's Reduce Motion / Increase Contrast if they change while Ledge is open.
         observer = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
             object: nil,
@@ -114,6 +126,13 @@ final class AppSettings {
         showCalendar = defaults.object(forKey: "showCalendar") as? Bool ?? showCalendar
         showVolumeBrightness = defaults.object(forKey: "showVolumeBrightness") as? Bool ?? showVolumeBrightness
         showCharging = defaults.object(forKey: "showCharging") as? Bool ?? showCharging
+        showHeadphones = defaults.object(forKey: "showHeadphones") as? Bool ?? showHeadphones
+        showLyrics = defaults.object(forKey: "showLyrics") as? Bool ?? showLyrics
+        showOnLockScreen = defaults.object(forKey: "showOnLockScreen") as? Bool ?? showOnLockScreen
+        showLowBattery = defaults.object(forKey: "showLowBattery") as? Bool ?? showLowBattery
+        showClaudeCode = defaults.object(forKey: "showClaudeCode") as? Bool ?? showClaudeCode
+        weatherCity = defaults.string(forKey: "weatherCity") ?? weatherCity
+        if let raw = defaults.string(forKey: "keepAwake"), let mode = KeepAwakeMode(rawValue: raw) { keepAwake = mode }
         largerText = defaults.object(forKey: "largerText") as? Bool ?? largerText
         highContrast = defaults.object(forKey: "highContrast") as? Bool ?? highContrast
         reduceMotion = defaults.object(forKey: "reduceMotion") as? Bool ?? reduceMotion
@@ -132,6 +151,13 @@ final class AppSettings {
         defaults.set(showCalendar, forKey: "showCalendar")
         defaults.set(showVolumeBrightness, forKey: "showVolumeBrightness")
         defaults.set(showCharging, forKey: "showCharging")
+        defaults.set(showHeadphones, forKey: "showHeadphones")
+        defaults.set(showLyrics, forKey: "showLyrics")
+        defaults.set(showOnLockScreen, forKey: "showOnLockScreen")
+        defaults.set(showLowBattery, forKey: "showLowBattery")
+        defaults.set(showClaudeCode, forKey: "showClaudeCode")
+        defaults.set(weatherCity, forKey: "weatherCity")
+        defaults.set(keepAwake.rawValue, forKey: "keepAwake")
         defaults.set(largerText, forKey: "largerText")
         defaults.set(highContrast, forKey: "highContrast")
         defaults.set(reduceMotion, forKey: "reduceMotion")
