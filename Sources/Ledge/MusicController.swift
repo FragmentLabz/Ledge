@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import Observation
 
 /// The music apps we know how to talk to.
@@ -53,6 +54,9 @@ final class MusicController {
     /// While you drag the progress bar: where you're dragging to (0...1). nil = not dragging.
     var scrubFraction: Double?
 
+    /// Set when you've said no to letting Ledge control Spotify/Music, so the island can explain.
+    private(set) var deniedPlayer: Player?
+
     /// Called whenever music starts or stops, so the visualiser only listens while it's needed.
     @ObservationIgnored var onPlayingChanged: ((Bool) -> Void)?
 
@@ -62,6 +66,9 @@ final class MusicController {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var scripts: [String: NSAppleScript] = [:]
     @ObservationIgnored private var reportedErrors: Set<Int> = []
+    /// Players we're allowed to control, and ones we're asking about right now.
+    @ObservationIgnored private var allowed: Set<Player> = []
+    @ObservationIgnored private var asking: Set<Player> = []
 
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
@@ -151,7 +158,10 @@ final class MusicController {
     // MARK: Polling
 
     private func poll() {
-        let snapshots = Player.allCases.filter(\.isRunning).compactMap { snapshot(for: $0) }
+        let snapshots = Player.allCases
+            .filter(\.isRunning)
+            .filter { hasPermission($0) }
+            .compactMap { snapshot(for: $0) }
 
         // If both apps are open, prefer the one that's actually playing.
         guard let best = snapshots.first(where: { $0.isPlaying }) ?? snapshots.first else {
@@ -285,6 +295,45 @@ final class MusicController {
                 setArtwork(image)
             }
         }
+    }
+
+    // MARK: Permission
+
+    /// The first time Ledge talks to Spotify or Music, macOS shows "Ledge wants to control
+    /// Spotify". That question has to be asked WITHOUT a time limit: our normal requests give
+    /// up after 2 seconds, and when a request gives up, macOS takes the question away too.
+    ///
+    /// So we ask with Apple's dedicated function on a background thread (it waits for your
+    /// answer), and only talk to the player once you've said yes.
+    private func hasPermission(_ player: Player) -> Bool {
+        if allowed.contains(player) { return true }
+        guard !asking.contains(player) else { return false }
+        asking.insert(player)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let target = NSAppleEventDescriptor(bundleIdentifier: player.bundleID)
+            let status = AEDeterminePermissionToAutomateTarget(
+                target.aeDesc,
+                AEEventClass(typeWildCard),
+                AEEventID(typeWildCard),
+                true // show the question if it hasn't been answered yet
+            )
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.asking.remove(player)
+                switch status {
+                case 0: // allowed
+                    self.allowed.insert(player)
+                    if self.deniedPlayer == player { self.deniedPlayer = nil }
+                    self.pollSoon()
+                case -1743: // you said no (we'll check again next time, in case you change it in Settings)
+                    self.deniedPlayer = player
+                default: // e.g. the app quit while we were asking: just try again later
+                    break
+                }
+            }
+        }
+        return false
     }
 
     // MARK: AppleScript runner

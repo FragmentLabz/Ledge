@@ -38,6 +38,7 @@ struct LedgeView: View {
         if settings.showTimer { height += 38 }
         if model.showsCalendar && model.calendar.nextTitle != nil { height += 26 }
         if settings.showClaudeCode && model.claude.isActive { height += 26 }
+        if model.music.deniedPlayer != nil { height += 26 }
         return CGSize(width: 460, height: height)
     }
 
@@ -793,6 +794,10 @@ struct ExpandedHome: View {
                 ClaudeRow(claude: model.claude)
             }
 
+            if let denied = model.music.deniedPlayer {
+                PermissionRow(playerName: denied.rawValue)
+            }
+
             if model.showsCalendar {
                 EventLine(calendar: model.calendar)
             }
@@ -1124,5 +1129,31 @@ struct ClaudeRow: View {
             .font(.system(size: 12, weight: .medium))
             .accessibilityElement(children: .combine)
         }
+    }
+}
+
+/// Shown when you've said no to Ledge controlling Spotify/Music, with a shortcut to fix it.
+struct PermissionRow: View {
+    let playerName: String
+
+    var body: some View {
+        Button {
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                NSWorkspace.shared.open(url)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                Text("Allow Ledge to control \(playerName) in System Settings")
+                    .lineLimit(1)
+                Image(systemName: "arrow.up.right")
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.yellow)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Ledge can't see \(playerName). Open System Settings to allow it.")
     }
 }
