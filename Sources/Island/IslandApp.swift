@@ -1,0 +1,110 @@
+import AppKit
+import SwiftUI
+
+// A borderless panel that floats over the menu bar.
+// It can never become the "active" window, so hovering it doesn't steal focus
+// from whatever app you're using.
+final class IslandPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    // By default macOS pushes windows down so they don't cover the menu bar.
+    // We want to sit right on top of it, so we skip that rule.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
+/// The view that hosts SwiftUI inside the panel.
+/// `acceptsFirstMouse` = true means a click on a button works straight away,
+/// instead of the first click being spent "focusing" the window.
+final class IslandHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@main
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var panel: IslandPanel?
+    private let model = IslandModel()
+
+    // The panel is a fixed-size transparent box hanging from the top of the screen.
+    // SwiftUI draws the black island inside it and animates its size.
+    // Clicks on the transparent parts pass straight through to whatever is underneath.
+    private let panelSize = CGSize(width: 640, height: 260)
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory) // no Dock icon, like a menu bar app
+        app.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        createPanel()
+
+        // Plugging in a monitor or changing resolution moves the notch, so rebuild.
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+    }
+
+    @objc private func screensChanged() {
+        panel?.close()
+        createPanel()
+    }
+
+    private func createPanel() {
+        // Prefer the built-in display (the one with a notch).
+        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else {
+            return
+        }
+        let notch = Self.notchSize(on: screen)
+
+        let frame = NSRect(
+            x: screen.frame.midX - panelSize.width / 2,
+            y: screen.frame.maxY - panelSize.height,
+            width: panelSize.width,
+            height: panelSize.height
+        )
+
+        let panel = IslandPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.isMovable = false
+        panel.acceptsMouseMovedEvents = true
+        // Above the menu bar, so the island covers it.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        // Show on every desktop/Space, and over full-screen apps too.
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+
+        let hosting = IslandHostingView(rootView: IslandView(notch: notch, model: model).environment(\.colorScheme, .dark))
+        hosting.sizingOptions = [] // don't let SwiftUI resize the window
+        hosting.frame = NSRect(origin: .zero, size: panelSize)
+        panel.contentView = hosting
+
+        panel.orderFrontRegardless()
+        self.panel = panel
+    }
+
+    /// Works out how big the physical notch is.
+    /// macOS tells us the menu bar areas to the left and right of the notch,
+    /// so the notch is whatever width is left over in the middle.
+    static func notchSize(on screen: NSScreen) -> CGSize {
+        let top = screen.safeAreaInsets.top
+        if top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
+            return CGSize(width: screen.frame.width - left.width - right.width, height: top)
+        }
+        // No notch (external monitor): pretend there's one.
+        return CGSize(width: 190, height: 32)
+    }
+}

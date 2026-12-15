@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Island</string>
+    <key>CFBundleDisplayName</key>
+    <string>Island</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.jerry.island</string>
+    <key>CFBundleExecutable</key>
+    <string>Island</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.3</string>
+    <key>CFBundleVersion</key>
+    <string>4</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.2</string>
+    <!-- No Dock icon and no menu bar: the island is the whole app. -->
+    <key>LSUIElement</key>
+    <true/>
+    <!-- The message macOS shows when Island first asks to control Spotify or Music. -->
+    <!-- The message macOS shows when Island first asks for your calendars. -->
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Island shows your next event in the notch.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Island shows your next event in the notch.</string>
+    <!-- The message macOS shows when Island first asks to hear system audio. -->
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Island listens to what's playing so the equaliser bars move with the music. Nothing is recorded or saved.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Island shows what's playing in Spotify or Apple Music and lets you play, pause and skip from the notch.</string>
+</dict>
+</plist>
