@@ -146,7 +146,7 @@ struct LedgeView: View {
                 Equaliser(
                     playing: music.isPlaying,
                     visualiser: model.visualiser,
-                    colour: model.barColour,
+                    tint: model.tintStyle,
                     live: settings.showVisualiser,
                     still: settings.effectiveReduceMotion
                 )
@@ -317,6 +317,22 @@ extension LedgeModel {
     var barColour: Color {
         settings.barColour == .white ? .white : music.accentColour
     }
+
+    /// What to paint the bars, progress bar and lyrics with (Settings → Bars, progress and lyrics).
+    var tintStyle: TintStyle {
+        switch settings.barColour {
+        case .white:
+            return .solid(.white)
+        case .album:
+            return .solid(music.accentColour)
+        case .artwork:
+            if let artwork = music.artwork { return .artwork(artwork) }
+            return .solid(music.accentColour)
+        case .gradient:
+            let colours = music.palette.map { Color(nsColor: $0) }
+            return colours.count >= 2 ? .gradient(colours) : .solid(music.accentColour)
+        }
+    }
 }
 
 // MARK: - The island's outline
@@ -423,7 +439,7 @@ struct LevelBar: View {
 struct Equaliser: View {
     let playing: Bool
     let visualiser: AudioVisualiser
-    let colour: Color
+    let tint: TintStyle
     let live: Bool
     let still: Bool
 
@@ -453,14 +469,18 @@ struct Equaliser: View {
     }
 
     private func bars(_ level: @escaping (Int) -> CGFloat) -> some View {
-        HStack(spacing: 2) {
-            ForEach(0..<4, id: \.self) { i in
-                Capsule()
-                    .fill(colour)
-                    .frame(width: 3, height: minHeight + level(i) * (maxHeight - minHeight))
+        // The bars are a stencil over one tall gradient: short bars only show the deep colour
+        // at the bottom, loud (tall) bars reach the bright colour at the top, like a level meter.
+        Tint(style: tint, vertical: true)
+            .mask(alignment: .bottom) {
+                HStack(alignment: .bottom, spacing: 2) {
+                    ForEach(0..<4, id: \.self) { i in
+                        Capsule()
+                            .frame(width: 3, height: minHeight + level(i) * (maxHeight - minHeight))
+                    }
+                }
             }
-        }
-        .frame(height: maxHeight)
+            .frame(width: 18, height: maxHeight)
     }
 }
 
@@ -582,7 +602,7 @@ struct ExpandedMusic: View {
             .frame(height: 64)
             }
 
-            ProgressRow(music: music, colour: model.barColour)
+            ProgressRow(music: music, tint: model.tintStyle)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 24)
@@ -661,7 +681,7 @@ struct HeaderRow: View {
 
 struct ProgressRow: View {
     let music: MusicController
-    let colour: Color
+    let tint: TintStyle
 
     var body: some View {
         // Redraw twice a second so the bar creeps along smoothly.
@@ -678,8 +698,11 @@ struct ProgressRow: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.2))
-                        Capsule().fill(colour)
-                            .frame(width: geo.size.width * CGFloat(fraction))
+                        // The gradient (or cover) runs along the whole bar and is revealed as the song plays.
+                        Tint(style: tint)
+                            .mask(alignment: .leading) {
+                                Capsule().frame(width: geo.size.width * CGFloat(fraction))
+                            }
                     }
                     // The bar grows a little while you drag it.
                     .frame(height: dragging ? 8 : 4)
@@ -996,24 +1019,18 @@ struct LyricsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             case .synced:
-                TimelineView(.periodic(from: .now, by: 0.25)) { context in
-                    // A tiny head start so each line appears as it's sung, not just after.
-                    let index = lyrics.lineIndex(at: music.currentPosition(at: context.date) + 0.3)
-                    VStack(spacing: 4) {
-                        Text(line(index.map { $0 - 1 }))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.35))
-                        Text(line(index))
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(model.barColour)
-                        Text(line(index.map { $0 + 1 } ?? 0))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.35))
-                    }
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .frame(maxWidth: .infinity)
-                    .animation(model.settings.effectiveReduceMotion ? nil : .easeInOut(duration: 0.25), value: index)
+                // 30 times a second while playing, so the fill moves smoothly; paused = no redraws.
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !music.isPlaying)) { context in
+                    // A tiny head start so each line lights up as it's sung, not just after.
+                    let position = music.currentPosition(at: context.date) + 0.3
+                    let index = lyrics.lineIndex(at: position)
+                    LyricsScroller(
+                        lines: lyrics.lines,
+                        current: index,
+                        progress: lyrics.progress(of: index, at: position),
+                        tint: model.tintStyle,
+                        animate: !model.settings.effectiveReduceMotion
+                    )
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(line(index))
                 }
@@ -1155,5 +1172,139 @@ struct PermissionRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Ledge can't see \(playerName). Open System Settings to allow it.")
+    }
+}
+
+/// All the lyrics in a column that glides up so the line being sung stays in the middle,
+/// fading out at the top and bottom edges.
+struct LyricsScroller: View {
+    let lines: [LyricLine]
+    let current: Int?
+    let progress: Double
+    let tint: TintStyle
+    let animate: Bool
+
+    private let lineHeight: CGFloat = 22
+
+    var body: some View {
+        GeometryReader { geo in
+            let focus = current ?? -1 // -1 = before the first line
+            VStack(spacing: 0) {
+                ForEach(lines.indices, id: \.self) { i in
+                    KaraokeLine(
+                        text: lines[i].text,
+                        fill: i == focus ? progress : 0,
+                        isCurrent: i == focus,
+                        tint: tint
+                    )
+                    .frame(width: geo.size.width, height: lineHeight)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            // Slide the whole column so the current line's middle sits at the middle of the box.
+            .offset(y: geo.size.height / 2 - (CGFloat(focus) + 0.5) * lineHeight)
+            .animation(animate ? .spring(response: 0.5, dampingFraction: 0.85) : nil, value: focus)
+        }
+        .clipped()
+        // Soft fade at the top and bottom instead of a hard cut.
+        .mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: 0.3),
+                    .init(color: .black, location: 0.7),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+}
+
+/// One lyric line. The current line fills with the album cover (or colour) from left to
+/// right as it's sung, like karaoke: a filled copy of the text on top, masked to `fill` of its width.
+struct KaraokeLine: View {
+    let text: String
+    let fill: Double
+    let isCurrent: Bool
+    let tint: TintStyle
+
+    private var font: Font { .system(size: 15, weight: .bold) }
+
+    var body: some View {
+        Text(text)
+            .font(font)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .foregroundStyle(.white.opacity(isCurrent ? 0.4 : 0.3))
+            .overlay(alignment: .leading) {
+                // Only the line being sung gets the fill (drawing the cover behind every
+                // line, 30 times a second, would be wasted work).
+                if fill > 0 {
+                    // The gradient (or cover / colour), cut into the shape of the words...
+                    Tint(style: tint)
+                        .mask {
+                            Text(text)
+                                .font(font)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                        }
+                        // ...then only the part that's been sung so far.
+                        .mask(alignment: .leading) {
+                            GeometryReader { geo in
+                                Rectangle().frame(width: geo.size.width * CGFloat(fill))
+                            }
+                        }
+                }
+            }
+            // The current line is full size; the others are a bit smaller, like Apple Music.
+            .scaleEffect(isCurrent ? 1 : 0.86)
+            .animation(.easeOut(duration: 0.3), value: isCurrent)
+    }
+}
+
+/// What the bars, progress bar and lyrics are painted with.
+enum TintStyle {
+    /// One plain colour.
+    case solid(Color)
+    /// A blend of the cover's main colours.
+    case gradient([Color])
+    /// The album cover itself.
+    case artwork(NSImage)
+}
+
+/// Paints a `TintStyle` into whatever space it's given. It's used behind a mask
+/// (the bars, the progress bar, the words), so the shape comes from the mask.
+///
+/// For artwork: `Color.clear` takes exactly the space it's given; the cover is drawn
+/// over it at "fill" size and the overflow clipped, so the picture never pushes the layout around.
+struct Tint: View {
+    let style: TintStyle
+    /// Bottom-to-top instead of left-to-right (for the equaliser bars).
+    var vertical = false
+
+    var body: some View {
+        switch style {
+        case .solid(let colour):
+            colour
+        case .gradient(let colours):
+            LinearGradient(
+                colors: colours,
+                startPoint: vertical ? .bottom : .leading,
+                endPoint: vertical ? .top : .trailing
+            )
+        case .artwork(let artwork):
+            Color.clear
+                .overlay {
+                    Image(nsImage: artwork)
+                        .resizable()
+                        .scaledToFill()
+                        // A little punchier so dark covers still show up on black.
+                        .saturation(1.3)
+                        .brightness(0.08)
+                }
+                .clipped()
+        }
     }
 }

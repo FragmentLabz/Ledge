@@ -101,7 +101,9 @@ struct SettingsView: View {
             }
 
             Section("Look") {
-                Picker("Equaliser colour", selection: settings.binding(\.barColour)) {
+                Picker("Bars, progress and lyrics", selection: settings.binding(\.barColour)) {
+                    Text("Album gradient").tag(BarColour.gradient)
+                    Text("Album artwork").tag(BarColour.artwork)
                     Text("Album art colour").tag(BarColour.album)
                     Text("White").tag(BarColour.white)
                 }

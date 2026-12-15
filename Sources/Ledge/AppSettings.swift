@@ -7,7 +7,13 @@ enum OpenMode: String, CaseIterable {
 }
 
 enum BarColour: String, CaseIterable {
-    case album, white
+    /// A blend of the cover's main colours.
+    case gradient
+    /// The album cover itself shows through the bars and lyrics.
+    case artwork
+    /// One colour picked from the album cover.
+    case album
+    case white
 }
 
 enum KeepAwakeMode: String, CaseIterable {
@@ -47,7 +53,7 @@ final class AppSettings {
     var keepAwake: KeepAwakeMode = .off
 
     // Look
-    var barColour: BarColour = .album
+    var barColour: BarColour = .gradient
 
     // Accessibility
     var largerText = false
@@ -113,6 +119,9 @@ final class AppSettings {
 
     // MARK: Saving (UserDefaults = a small built-in settings store every Mac app gets)
 
+    /// Bumped when a new default should replace an older saved choice.
+    private let settingsVersion = 3
+
     private func load() {
         if let raw = defaults.string(forKey: "openMode"), let mode = OpenMode(rawValue: raw) { openMode = mode }
         if let raw = defaults.string(forKey: "barColour"), let colour = BarColour(rawValue: raw) { barColour = colour }
@@ -136,6 +145,15 @@ final class AppSettings {
         largerText = defaults.object(forKey: "largerText") as? Bool ?? largerText
         highContrast = defaults.object(forKey: "highContrast") as? Bool ?? highContrast
         reduceMotion = defaults.object(forKey: "reduceMotion") as? Bool ?? reduceMotion
+
+        // Version 3 made "Album gradient" the default for the bars and lyrics. Settings saved
+        // before it existed only say "Album art colour"/"Album artwork" because those were
+        // the old defaults, so move them over once. Anything picked after this is kept.
+        if defaults.integer(forKey: "settingsVersion") < settingsVersion {
+            if barColour == .album || barColour == .artwork { barColour = .gradient }
+            defaults.set(barColour.rawValue, forKey: "barColour")
+            defaults.set(settingsVersion, forKey: "settingsVersion")
+        }
     }
 
     private func save() {

@@ -80,6 +80,16 @@ final class LyricsService {
         return answer
     }
 
+    /// How far through line `index` we are at `position`: 0 = just started, 1 = finished.
+    /// A line "lasts" until the next line starts.
+    func progress(of index: Int?, at position: Double) -> Double {
+        guard let index, lines.indices.contains(index) else { return 0 }
+        let start = lines[index].time
+        let end = index + 1 < lines.count ? lines[index + 1].time : start + 5
+        guard end > start else { return 1 }
+        return min(max((position - start) / (end - start), 0), 1)
+    }
+
     // MARK: - Networking
 
     private struct LRCLibResult: Decodable {

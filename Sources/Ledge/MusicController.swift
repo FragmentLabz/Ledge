@@ -48,6 +48,8 @@ final class MusicController {
     var artwork: NSImage?
     /// The main colour of the album art, for tinting the equaliser and progress bar.
     var accent: NSColor?
+    /// The cover's main colours (darkest first), for the gradient bars.
+    var palette: [NSColor] = []
 
     var hasTrack: Bool { player != nil && !title.isEmpty }
 
@@ -257,6 +259,7 @@ final class MusicController {
     private func setArtwork(_ image: NSImage?) {
         artwork = image
         accent = image?.accentColour()
+        palette = image?.palette() ?? []
     }
 
     // MARK: Artwork
